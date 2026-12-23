@@ -31,7 +31,7 @@ ditto "$app" "$work/files/$(basename "$app")"
 
 rm -rf dist
 mkdir dist
-ditto -c -k "$work/files" "dist/$name.zip"
+"$kit/scripts/make-zip.sh" "$work/files" "dist/$name.zip"
 "$kit/dmg/make-dmg.sh" "$config" "$work/files" "dist/$name.dmg"
 "$kit/scripts/sign.sh" "dist/$name.dmg"
 (cd dist && for file in "$name.dmg" "$name.zip"; do shasum -a 256 "$file" > "$file.sha256"; done)

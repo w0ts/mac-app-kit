@@ -37,4 +37,11 @@ check "$tmp/items.json" "Some App.app" "VST3 for everyone"
 
 echo '{"name": "X", "app": "X.app", "file": "x", "dmg": {"accent": "pink", "icon": "icon.icns"}}' > "$tmp/bad.json"
 if python3 "$kit/dmg/layout.py" "$tmp/bad.json" >/dev/null 2>&1; then fail "a bad accent was accepted"; fi
-echo "disk images: all checks passed"
+# The zip, unpacked with plain unzip: no "._" files, and the signature holds.
+xattr -w io.github.w0ts.test value "$tmp/files/Some App.app/Contents/Info.plist"
+"$kit/scripts/make-zip.sh" "$tmp/files" "$tmp/out.zip"
+mkdir "$tmp/unzipped"
+unzip -q "$tmp/out.zip" -d "$tmp/unzipped"
+[ -z "$(find "$tmp/unzipped" -name '._*')" ] || fail "the zip holds ._ files"
+codesign --verify --deep --strict "$tmp/unzipped/Some App.app" || fail "the signature broke in the zip"
+echo "disk images and zip: all checks passed"
