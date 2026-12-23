@@ -1,0 +1,115 @@
+name: Release a Mac app
+
+# The release of every w0ts Mac app, called from the app's own release.yml on a tag vX.Y.Z (see README):
+# tests, build, sign, notarize, disk image and zip, GitHub Release. Started by hand it publishes nothing: the files are
+# an artifact. Uses the w0ts org secrets (secrets: inherit).
+
+on:
+  workflow_call:
+    inputs:
+      test:
+        description: Runs first; a failure stops the release before anything is signed.
+        type: string
+        required: true
+      build:
+        description: >-
+          Builds and signs the app that mac-app.json names. Gets VERSION, BUILD_NUMBER, JOBS, DEVELOPER_ID_APP,
+          DEVELOPMENT_TEAM and CODESIGN_KEYCHAIN.
+        type: string
+        required: true
+      submodules:
+        type: boolean
+        default: false
+      kit-ref:
+        description: The version of this kit whose scripts are used.
+        type: string
+        default: v1
+
+jobs:
+  release:
+    # The w0ts runner on the User's Mac: GitHub's own Macs are often not free, and a job that gets none fails.
+    runs-on: ${{ github.repository_owner == 'w0ts' && fromJSON('["self-hosted","macOS"]') || 'macos-26' }}
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          submodules: ${{ inputs.submodules }}
+      - uses: actions/checkout@v5
+        with:
+          repository: w0ts/mac-app-kit
+          ref: ${{ inputs.kit-ref }}
+          path: .mac-app-kit
+
+      - name: Tools
+        env:
+          TAG: ${{ github.ref_type == 'tag' && github.ref_name || '' }}
+        run: |
+          set -euo pipefail
+          # Someone works on that Mac: half the cores, and the build (not the tests, which are timed) at low priority.
+          echo "JOBS=$(( $(sysctl -n hw.ncpu) / 2 ))" >> "$GITHUB_ENV"
+          if [ -n "$TAG" ]; then
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "tag $TAG is not vX.Y.Z" >&2; exit 1; }
+            echo "VERSION=${TAG#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=0.0.1" >> "$GITHUB_ENV"
+          fi
+          command -v xcodegen >/dev/null || brew install xcodegen
+          xcodebuild -version
+
+      - name: Tests
+        run: ${{ inputs.test }}
+
+      - name: Signing keychain
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PWD: ${{ secrets.MACOS_CERTIFICATE_PWD }}
+        run: .mac-app-kit/scripts/keychain.sh import >> "$GITHUB_ENV"
+
+      - name: Build and sign
+        env:
+          DEVELOPER_ID_APP: ${{ secrets.DEVELOPER_ID_APP }}
+          DEVELOPMENT_TEAM: ${{ secrets.NOTARY_TEAM_ID }}
+          BUILD_NUMBER: ${{ github.run_number }}
+        run: |
+          [ -n "$DEVELOPER_ID_APP" ] && [ -n "$DEVELOPMENT_TEAM" ] || { echo "signing secrets are not set" >&2; exit 1; }
+          renice -n 19 $$ >/dev/null
+          ${{ inputs.build }}
+
+      - name: Notarize and package
+        env:
+          DEVELOPER_ID_APP: ${{ secrets.DEVELOPER_ID_APP }}
+          NOTARY_APPLE_ID: ${{ secrets.NOTARY_APPLE_ID }}
+          NOTARY_TEAM_ID: ${{ secrets.NOTARY_TEAM_ID }}
+          NOTARY_PASSWORD: ${{ secrets.NOTARY_PASSWORD }}
+        run: |
+          [ -n "$NOTARY_PASSWORD" ] || { echo "NOTARY_* secrets are not set" >&2; exit 1; }
+          nice -n 19 .mac-app-kit/scripts/package.sh mac-app.json "$VERSION"
+
+      - uses: actions/upload-artifact@v5
+        if: github.ref_type != 'tag'
+        with:
+          name: app
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 3
+
+      - name: Publish the GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          title="$(python3 -c 'import json; print(json.load(open("mac-app.json"))["name"])') $VERSION"
+          # A draft until its files are there: apps that check meanwhile must not find a release without them.
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --draft --verify-tag --title "$title" --generate-notes
+          fi
+          gh release upload "$TAG" dist/*.dmg dist/*.zip dist/*.sha256 --clobber
+          gh release edit "$TAG" --draft=false
+
+      - name: Remove the signing keychain
+        if: always()
+        run: .mac-app-kit/scripts/keychain.sh remove
