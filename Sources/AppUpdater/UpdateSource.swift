@@ -8,11 +8,14 @@ public struct UpdateSource: Sendable {
     public let bundle: String      // "Claude Voice.app", inside the zip
     public let settingKey: String  // UserDefaults key of the "Check for updates" switch
 
-    public init(name: String, repo: String, zipPrefix: String, settingKey: String = "checkForUpdates") {
+    /// `bundle` only when the app's file is not called "<name>.app".
+    public init(
+        name: String, repo: String, zipPrefix: String, bundle: String? = nil, settingKey: String = "checkForUpdates"
+    ) {
         self.name = name
         self.repo = repo
         self.zipPrefix = zipPrefix
-        bundle = "\(name).app"
+        self.bundle = bundle ?? "\(name).app"
         self.settingKey = settingKey
     }
 

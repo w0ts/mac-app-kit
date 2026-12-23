@@ -10,7 +10,7 @@ on:
       test:
         description: Runs first; a failure stops the release before anything is signed.
         type: string
-        required: true
+        default: echo "this app has no tests"
       build:
         description: >-
           Builds and signs the app that mac-app.json names. Gets VERSION, BUILD_NUMBER, JOBS, DEVELOPER_ID_APP,
