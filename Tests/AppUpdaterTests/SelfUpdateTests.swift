@@ -27,6 +27,10 @@ import Testing
         try String(contentsOf: target.appendingPathComponent("version"), encoding: .utf8)
     }
 
+    private func siblings() throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: target.deletingLastPathComponent().path)
+    }
+
     private func launch(_ tool: String, _ arguments: [String]) throws -> Process {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: tool)
@@ -35,8 +39,11 @@ import Testing
         return process
     }
 
-    private func startHandOver(after pid: Int32) throws -> Process {
-        let script = SelfUpdate.handOverScript(pid: pid, staged: staged, target: target, work: work, opener: "/usr/bin/true")
+    private func startHandOver(after pid: Int32, verifier: String = "/usr/bin/true") throws -> Process {
+        let script = SelfUpdate.handOverScript(
+            pid: pid, staged: staged, target: target, work: work, opener: "/usr/bin/true", registrar: "/usr/bin/true",
+            verifier: verifier
+        )
         return try launch("/bin/sh", ["-c", script])
     }
 
@@ -50,16 +57,79 @@ import Testing
         app.waitUntilExit()
         handOver.waitUntilExit()
         #expect(try installed() == "new")
-        #expect(!FileManager.default.fileExists(atPath: target.path + ".previous"))
+        #expect(try siblings() == ["Brol.app"])
         #expect(!FileManager.default.fileExists(atPath: work.path))
     }
 
-    @Test func putsTheOldAppBackWhenTheCopyFails() throws {
+    /// macOS drops the user's widgets when it meets an app without its extension.
+    @Test func aHalfCopiedAppIsNeverInPlace() throws {
+        for index in 0..<400 {
+            try Data(count: 50_000).write(to: staged.appendingPathComponent("file\(index)"))
+        }
+        let quit = try launch("/usr/bin/true", [])
+        quit.waitUntilExit()
+        let handOver = try startHandOver(after: quit.processIdentifier)
+        while handOver.isRunning {
+            // Gone for the moment between the two renames.
+            guard let files = try? FileManager.default.contentsOfDirectory(atPath: target.path) else { continue }
+            #expect(files.count == 1 || files.count == 401)
+        }
+        #expect(try installed() == "new")
+    }
+
+    @Test func endsTheOldVersionsExtensions() throws {
+        let tool = target.appendingPathComponent("Contents/PlugIns/Widgets.appex/Widgets")
+        try FileManager.default.createDirectory(at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: tool)
+        // As it is, macOS ends a copy of a system tool at once.
+        let sign = try launch("/usr/bin/codesign", ["-f", "-s", "-", tool.path])
+        sign.waitUntilExit()
+        try #require(sign.terminationStatus == 0)
+        let widgets = try launch(tool.path, ["30"])
+        Thread.sleep(forTimeInterval: 0.3)
+        try #require(widgets.isRunning)
+        let quit = try launch("/usr/bin/true", [])
+        quit.waitUntilExit()
+        try startHandOver(after: quit.processIdentifier).waitUntilExit()
+        Thread.sleep(forTimeInterval: 0.5)
+        #expect(!widgets.isRunning)
+        if widgets.isRunning { widgets.terminate() }
+    }
+
+    @Test func keepsTheOldAppWhenTheCopyFails() throws {
         try FileManager.default.removeItem(at: staged)
         let quit = try launch("/usr/bin/true", [])
         quit.waitUntilExit()
         try startHandOver(after: quit.processIdentifier).waitUntilExit()
         #expect(try installed() == "old")
+        #expect(try siblings() == ["Brol.app"])
+    }
+
+    @Test func keepsTheOldAppWhenTheCopyIsDamaged() throws {
+        let quit = try launch("/usr/bin/true", [])
+        quit.waitUntilExit()
+        try startHandOver(after: quit.processIdentifier, verifier: "/usr/bin/false").waitUntilExit()
+        #expect(try installed() == "old")
+        #expect(try siblings() == ["Brol.app"])
+    }
+
+    @Test func aFirstInstallNeedsNoOldApp() throws {
+        try FileManager.default.removeItem(at: target)
+        let quit = try launch("/usr/bin/true", [])
+        quit.waitUntilExit()
+        try startHandOver(after: quit.processIdentifier).waitUntilExit()
+        #expect(try installed() == "new")
+        #expect(try siblings() == ["Brol.app"])
+    }
+
+    @Test func onlyOldWorkFoldersAreCleared() throws {
+        let folder = root.appendingPathComponent("caches")
+        for name in ["update", "update-1", "other"] { try makeApp(at: folder.appendingPathComponent(name), version: "x") }
+        try "log".write(to: folder.appendingPathComponent("update.log"), atomically: true, encoding: .utf8)
+        try SelfUpdate.removeLeftovers(in: folder)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).count == 4)
+        try SelfUpdate.removeLeftovers(in: folder, now: Date().addingTimeInterval(7200))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted() == ["other", "update.log"])
     }
 
     @Test func anAppSignedByAnotherTeamIsRefused() {

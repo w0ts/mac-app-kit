@@ -35,6 +35,9 @@ echo '{"name": "Some App", "app": "Some App.app", "file": "x", "dmg": {"accent":
 check "$tmp/items.json" "Some App.app" "VST3 for everyone"
 [ ! -e "$tmp/mounted/Applications" ] || fail "items must replace the usual ones"
 
+echo '{"name": "Some App", "app": "Some App.app", "file": "x", "dmg": {"accent": "#112233", "icon": "icon.icns", "items": [{"name": "Some App.app", "x": 330, "y": 196}], "arrows": []}}' > "$tmp/alone.json"
+python3 "$kit/dmg/layout.py" "$tmp/alone.json" | grep -q '"arrows": \[\]' || fail "an app that installs itself needs no arrow"
+
 echo '{"name": "X", "app": "X.app", "file": "x", "dmg": {"accent": "pink", "icon": "icon.icns"}}' > "$tmp/bad.json"
 if python3 "$kit/dmg/layout.py" "$tmp/bad.json" >/dev/null 2>&1; then fail "a bad accent was accepted"; fi
 # The zip, unpacked with plain unzip: no "._" files, and the signature holds.

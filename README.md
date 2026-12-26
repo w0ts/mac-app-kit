@@ -59,8 +59,28 @@ How the w0ts Mac apps are packaged, signed, released and updated: one place inst
    updater.settingItem()           // the "Check for updates" switch
    ```
 
+   The new version is copied completely and checked before it takes the old one's place, and the widgets the user has
+   placed stay.
+
    It only installs a zip from that repo's releases whose checksum GitHub confirms, and whose app is a newer version of
    the same app, signed by the same team.
+
+4. **An app with widgets** calls `WidgetKeeper`, or macOS deletes the placed widgets when somebody drags a new copy over
+   the old one in Finder:
+
+   ```swift
+   if AppInstaller.isInstalled(source) { WidgetKeeper.appLaunched() }   // at launch
+   if AppInstaller.isInstalled(source) { WidgetKeeper.appQuits() }      // in applicationWillTerminate
+   ```
+
+5. **An app that installs itself** when it is opened from its disk image, instead of being dragged:
+
+   ```swift
+   if AppInstaller.takesOver(source) { return }   // first in applicationDidFinishLaunching
+   ```
+
+   Its disk image needs no Applications folder and no arrow: give `dmg.items` with only the app (and any extras),
+   `"arrows": []` and a fitting `hint`.
 
 ## Check a disk image by hand
 

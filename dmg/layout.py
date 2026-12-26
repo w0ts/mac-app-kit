@@ -31,7 +31,7 @@ def load(path: str) -> dict:
         "height": dmg.get("height", 500 if extras else 400),
         "iconSize": dmg.get("iconSize", 112),
         "items": items,
-        "arrows": dmg.get("arrows") or [{"from": 262, "to": 400, "y": ROW}],
+        "arrows": dmg["arrows"] if "arrows" in dmg else [{"from": 262, "to": 400, "y": ROW}],
         "labels": dmg.get("labels", []),
     }
 
