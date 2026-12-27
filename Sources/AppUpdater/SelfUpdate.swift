@@ -163,6 +163,8 @@ enum SelfUpdate {
     /// extension when it meets a half-copied app. So the copy is finished under another name and renamed into place,
     /// and the extensions are added by hand: registering the app alone left them out in about 1 of 10 installs. macOS
     /// can still drop one a moment later, so they are watched for a while.
+    /// macOS's MenuBarAgent can start the old version again the moment it quits (seen on 27.3): that one is ended after the
+    /// swap, or `open` would only bring it to the front.
     /// Extensions of the old version still running are ended, or macOS refuses what they draw.
     static func handOverScript(
         pid: Int32, staged: URL, target: URL, work: URL,
@@ -195,6 +197,12 @@ enum SelfUpdate {
           if [ -e \(old) ]; then mv \(old) \(app); fi
           rm -rf \(new)
         else
+          for pid in $(pgrep -f \(WidgetKeeper.running("MacOS", of: target))); do
+            echo "the old version was running again"
+            kill "$pid"
+            tries=0
+            while kill -0 "$pid" 2>/dev/null && [ "$tries" -lt 40 ]; do sleep 0.25; tries=$((tries + 1)); done
+          done
           rm -rf \(old)
           pkill -f \(WidgetKeeper.running("PlugIns", of: target))
           \(q(registrar)) -f \(app)

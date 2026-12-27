@@ -77,23 +77,26 @@ import Testing
         #expect(try installed() == "new")
     }
 
-    @Test func endsTheOldVersionsExtensions() throws {
-        let tool = target.appendingPathComponent("Contents/PlugIns/Widgets.appex/Widgets")
+    /// Its extensions, and the app itself: macOS's menu bar can start it again the moment it quits, before the swap.
+    @Test(arguments: ["PlugIns/Widgets.appex/Widgets", "MacOS/Brol"]) func endsWhatStillRunsOfTheOldVersion(path: String) throws {
+        let tool = target.appendingPathComponent("Contents/\(path)")
         try FileManager.default.createDirectory(at: tool.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: tool)
-        // As it is, macOS ends a copy of a system tool at once.
-        let sign = try launch("/usr/bin/codesign", ["-f", "-s", "-", tool.path])
+        // As it is, macOS ends a copy of a system tool at once. Signed outside the app, which is only half a one.
+        let copy = root.appendingPathComponent("tool")
+        try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: copy)
+        let sign = try launch("/usr/bin/codesign", ["-f", "-s", "-", copy.path])
         sign.waitUntilExit()
         try #require(sign.terminationStatus == 0)
-        let widgets = try launch(tool.path, ["30"])
+        try FileManager.default.moveItem(at: copy, to: tool)
+        let running = try launch(tool.path, ["30"])
         Thread.sleep(forTimeInterval: 0.3)
-        try #require(widgets.isRunning)
+        try #require(running.isRunning)
         let quit = try launch("/usr/bin/true", [])
         quit.waitUntilExit()
         try startHandOver(after: quit.processIdentifier).waitUntilExit()
         Thread.sleep(forTimeInterval: 0.5)
-        #expect(!widgets.isRunning)
-        if widgets.isRunning { widgets.terminate() }
+        #expect(!running.isRunning)
+        if running.isRunning { running.terminate() }
     }
 
     @Test func keepsTheOldAppWhenTheCopyFails() throws {
